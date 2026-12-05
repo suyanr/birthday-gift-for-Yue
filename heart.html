@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>我们的照片爱心 ♡</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#07070f;color:#fff;font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif}
+#app{position:fixed;inset:0;display:block}
+.hint{position:fixed;top:64px;left:50%;transform:translateX(-50%);font-size:11px;letter-spacing:.22em;color:#ffffff45;pointer-events:none;z-index:5;text-shadow:0 2px 10px #000;white-space:nowrap}
+.back{position:fixed;top:18px;right:18px;padding:8px 16px;border-radius:24px;border:1px solid #ffffff22;background:#ffffff10;color:#fff;font-size:12px;letter-spacing:.2em;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);z-index:5;transition:background .2s}
+.back:hover{background:#ffffff28}
+#preview{position:fixed;inset:0;background:#000c;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .3s;z-index:20}
+#preview.show{opacity:1;pointer-events:auto}
+#preview img{max-width:82vw;max-height:82vh;border-radius:14px;box-shadow:0 40px 100px #000a}
+#preview .close{position:absolute;top:18px;right:18px}
+.counter{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);font-size:11px;letter-spacing:.3em;color:#ffffff40;z-index:5;pointer-events:none}
+.credit{position:fixed;bottom:44px;right:18px;font-size:10px;color:#ffffff2e;letter-spacing:.2em;z-index:5;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="app"></canvas>
+<div class="hint" id="hint">♡　左键拖拽旋转　·　滚轮缩放　·　点击任意照片放大</div>
+<button class="back" onclick="location.href='index.html?from=heart'">← 返回生日页面</button>
+<div class="counter" id="counter">加载中…</div>
+<div class="credit">our memories · 2026</div>
+<div id="preview"><img id="previewImg" alt="preview"><button class="close back" onclick="document.getElementById('preview').classList.remove('show')">✕ 关闭</button></div>
+<audio id="bgm" src="first-love-piano.mp3" loop preload="auto"></audio>
+
+<script src="photos-base64.js"></script>
+<script src="three.min.js"></script>
+<script src="OrbitControls.js"></script>
+
+<script>
+(function(){
+  'use strict';
+
+  /* ================= 背景音乐：接着上一页的进度继续放 ================= */
+  (function(){
+    var bgm = document.getElementById('bgm');
+    bgm.volume = 0.78;
+    var saved = parseFloat(localStorage.getItem('bgmTime') || '0');
+    if (!isFinite(saved) || saved < 0) saved = 0;
+
+    function persist(){ try { localStorage.setItem('bgmTime', String(bgm.currentTime)); } catch(e){} }
+
+    function play(){
+      try { if (Math.abs(bgm.currentTime - saved) > 1.5) bgm.currentTime = saved; } catch(e){}
+      bgm.play().catch(function(){ /* 等待用户手势 */ });
+    }
+
+    play();
+    // 浏览器自动播放被拦截时，等第一次交互再继续
+    var once = function(){ play(); document.removeEventListener('pointerdown', once); document.removeEventListener('keydown', once); };
+    document.addEventListener('pointerdown', once);
+    document.addEventListener('keydown', once);
+
+    bgm.addEventListener('timeupdate', persist);
+    setInterval(persist, 1000);
+  })();
+
+  /* ================= 渲染基础 ================= */
+  var isTouch = window.matchMedia('(pointer: coarse)').matches || (('ontouchstart' in window) && navigator.maxTouchPoints > 0);
+  var isMobile = isTouch || Math.min(window.innerWidth, window.innerHeight) < 720;
+  if (isTouch) document.getElementById('hint').textContent = '♡　单指拖动旋转　·　双指缩放　·　轻点照片放大';
+
+  var canvas = document.getElementById('app');
+  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: !isMobile, alpha: false });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.6 : 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setClearColor(0x07070f, 1);
+
+  var scene = new THREE.Scene();
+
+  var camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 1000);
+  camera.position.set(0, 4, 52);
+
+  var controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.rotateSpeed = 0.6;
+  controls.zoomSpeed = 0.9;
+  controls.minDistance = 22;
+  controls.maxDistance = 105;
+  controls.autoRotate = true;
+  controls.autoRotateSpeed = 0.5;
+  controls.target.set(0, 1, 0);
+  controls.addEventListener('start', function(){ controls.autoRotate = false; });
+
+  /* ================= 星光点点背景（近中远三层） ================= */
+  function makeStars(n, size, opacity, distMin, distMax) {
+    var g = new THREE.BufferGeometry();
+    var pos = new Float32Array(n * 3);
+    var col = new Float32Array(n * 3);
+    for (var i = 0; i < n; i++) {
+      var r = distMin + Math.random() * (distMax - distMin);
+      var theta = Math.random() * Math.PI * 2;
+      var phi = Math.acos(2 * Math.random() - 1);
+      pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      pos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+      pos[i * 3 + 2] = r * Math.cos(phi);
+      var b = 0.7 + Math.random() * 0.3;
+      col[i * 3] = b;
+      col[i * 3 + 1] = b * (0.93 + Math.random() * 0.07);
+      col[i * 3 + 2] = b * (0.95 + Math.random() * 0.05);
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    var m = new THREE.PointsMaterial({
+      size: size, vertexColors: true, transparent: true, opacity: opacity,
+      sizeAttenuation: true, depthWrite: false, depthTest: false,
+      blending: THREE.AdditiveBlending
+    });
+    return new THREE.Points(g, m);
+  }
+  scene.add(makeStars(2400, 0.5, 0.85, 140, 250));
+  scene.add(makeStars(1000, 1.0, 0.95, 95, 145));
+  scene.add(makeStars(180, 1.8, 0.9, 65, 95));
+
+  /* ================= 真·3D 立体爱心（隐函数曲面） =================
+     经典 3D 爱心方程：(x² + 9/4·y² + z² - 1)³ - x²z³ - 9/80·y²z³ = 0
+     其中 z 是竖直方向（心尖朝下），y 是厚度方向
+  */
+  function heartF(x, y, z) {
+    var a = x * x + 2.25 * y * y + z * z - 1;
+    return a * a * a - x * x * z * z * z - 0.1125 * y * y * z * z * z;
+  }
+
+  // 从原点沿 dir 方向找曲面半径（先粗略扫描，再二分精修）
+  function surfaceRadius(dx, dy, dz) {
+    var step = 0.02, lastIn = 0;
+    for (var r = 0.02; r <= 2.0; r += step) {
+      if (heartF(dx * r, dy * r, dz * r) < 0) {
+        lastIn = r;
+      } else if (lastIn > 0) {
+        var lo = lastIn, hi = r;
+        for (var k = 0; k < 22; k++) {
+          var mid = (lo + hi) * 0.5;
+          if (heartF(dx * mid, dy * mid, dz * mid) < 0) lo = mid; else hi = mid;
+        }
+        return (lo + hi) * 0.5;
+      }
+    }
+    return lastIn || 1.1;
+  }
+
+  function surfaceNormal(x, y, z, out) {
+    var e = 0.003;
+    out.set(
+      heartF(x + e, y, z) - heartF(x - e, y, z),
+      heartF(x, y + e, z) - heartF(x, y - e, z),
+      heartF(x, y, z + e) - heartF(x, y, z - e)
+    );
+    return out.normalize();
+  }
+
+  var SCALE = 15;      // 爱心整体尺寸
+  var DEPTH = 1.25;    // 厚度放大系数 → 圆滚滚
+
+  /* ================= 照片材质（27 张共享） ================= */
+  var loader = new THREE.TextureLoader();
+  var counterEl = document.getElementById('counter');
+  var loadedTex = 0;
+  var materials = PHOTO_URIS.map(function(url) {
+    var tex = loader.load(url, function() {
+      loadedTex++;
+      counterEl.textContent = '♡ ' + loadedTex + ' / ' + PHOTO_URIS.length + ' 张照片';
+    });
+    return new THREE.MeshBasicMaterial({
+      map: tex,
+      side: THREE.DoubleSide,
+      transparent: false,
+      depthWrite: true,
+      depthTest: true
+    });
+  });
+
+  /* ================= 生成爱心 ================= */
+  var N = isMobile ? 820 : 1500;
+  var planeGeo = new THREE.PlaneGeometry(2.0, 2.7);
+
+  var heartGroup = new THREE.Group();
+  scene.add(heartGroup);
+
+  var spriteData = [];
+  var dir = new THREE.Vector3();
+  var nrm = new THREE.Vector3();
+  var pos = new THREE.Vector3();
+  var target = new THREE.Vector3();
+
+  for (var i = 0; i < N; i++) {
+    // 球面均匀随机方向
+    var u = Math.random() * 2 - 1;
+    var th = Math.random() * Math.PI * 2;
+    var s = Math.sqrt(1 - u * u);
+    dir.set(s * Math.cos(th), s * Math.sin(th), u);
+
+    var r = surfaceRadius(dir.x, dir.y, dir.z);
+
+    // 隐函数坐标 → 场景坐标（z 竖直 → y；y 厚度 → z）
+    var px = dir.x * r, py = dir.y * r, pz = dir.z * r;
+    pos.set(px * SCALE, pz * SCALE, py * SCALE * DEPTH);
+
+    surfaceNormal(px, py, pz, nrm);
+    // 法线跟着坐标轴一起换算：(nx, nz, ny/DEPTH)
+    target.set(nrm.x, nrm.z, nrm.y / DEPTH).normalize();
+
+    var mesh = new THREE.Mesh(planeGeo, materials[i % materials.length]);
+    // 贴着曲面（略微外推，避免嵌进去）
+    mesh.position.copy(pos).addScaledVector(target, 0.42);
+    // 让照片正面朝外
+    mesh.lookAt(
+      mesh.position.x + target.x,
+      mesh.position.y + target.y,
+      mesh.position.z + target.z
+    );
+    // 轻微随机歪斜，避免过于整齐
+    mesh.rotateX((Math.random() - 0.5) * 0.3);
+    mesh.rotateY((Math.random() - 0.5) * 0.3);
+    mesh.rotateZ((Math.random() - 0.5) * 0.22);
+
+    var sc = 0.85 + Math.random() * 0.3;
+    mesh.scale.setScalar(sc);
+
+    mesh.userData = {
+      photoUrl: PHOTO_URIS[i % PHOTO_URIS.length],
+      base: mesh.position.clone(),
+      baseScale: sc
+    };
+
+    heartGroup.add(mesh);
+    spriteData.push(mesh);
+  }
+
+  /* ================= 点击 / 轻点查看大图 ================= */
+  var raycaster = new THREE.Raycaster();
+  var pointer = new THREE.Vector2();
+  var tap = null;
+
+  function pickAt(clientX, clientY) {
+    var rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    var hits = raycaster.intersectObjects(spriteData, false);
+    if (hits.length) {
+      document.getElementById('previewImg').src = hits[0].object.userData.photoUrl;
+      document.getElementById('preview').classList.add('show');
+    }
+  }
+
+  // 用 pointer 事件自己判断「轻点」，避免移动端合成 click 被 OrbitControls 吞掉
+  canvas.addEventListener('pointerdown', function(e) {
+    tap = { x: e.clientX, y: e.clientY, t: Date.now() };
+  });
+  canvas.addEventListener('pointerup', function(e) {
+    if (!tap) return;
+    var dx = e.clientX - tap.x, dy = e.clientY - tap.y;
+    var moved = Math.sqrt(dx * dx + dy * dy);
+    var held = Date.now() - tap.t;
+    tap = null;
+    if (moved < 14 && held < 650) pickAt(e.clientX, e.clientY);
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') document.getElementById('preview').classList.remove('show');
+  });
+  document.getElementById('preview').addEventListener('click', function(e) {
+    if (e.target.id === 'preview') e.currentTarget.classList.remove('show');
+  });
+
+  window.addEventListener('resize', function() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  /* ================= 渲染循环 ================= */
+  var clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+    var t = clock.getElapsedTime();
+    controls.update();
+
+    // 轻微心跳呼吸
+    heartGroup.scale.setScalar(1 + Math.sin(t * 0.6) * 0.01);
+
+    renderer.render(scene, camera);
+  }
+  animate();
+})();
+</script>
+</body>
+</html>
